@@ -53,6 +53,7 @@ afterEach(() => {
   for (const unsubscribe of unsubscribers.splice(0)) {
     unsubscribe();
   }
+  unhandledErrors.configure({ keep: 1, print: true });
   unhandledErrors.clear();
 });
 
@@ -245,5 +246,145 @@ describe('unhandledErrors', () => {
     unhandledErrors.clear();
 
     assert.equal(copy.unhandledErrors.last(), null);
+  });
+
+  it('keeps one record and prints by default', () => {
+    const { lines } = withCapturedLog(() => {
+      unhandledErrors.report(new DslError('aborted', 'first'), 'A', 'one');
+      unhandledErrors.report(new DslError('cancelled', 'second'), 'B', 'two');
+    });
+
+    assert.deepEqual(
+      unhandledErrors.records().map((record) => record.step),
+      ['two'],
+    );
+    assert.equal(lines.length, 2);
+  });
+
+  it('keeps the last N records oldest first under a limit', () => {
+    unhandledErrors.configure({ keep: 2 });
+
+    quietly(() => {
+      for (const step of ['one', 'two', 'three']) {
+        unhandledErrors.report(new DslError('aborted', step), 'A', step);
+      }
+    });
+
+    assert.deepEqual(
+      unhandledErrors.records().map((record) => record.step),
+      ['two', 'three'],
+    );
+    assert.equal(unhandledErrors.last()?.step, 'three');
+  });
+
+  it('keeps every record under all, and clear drops them all', () => {
+    unhandledErrors.configure({ keep: 'all' });
+
+    quietly(() => {
+      for (let index = 0; index < 5; index += 1) {
+        unhandledErrors.report(new DslError('aborted', index), 'A', `s${index}`);
+      }
+    });
+
+    assert.equal(unhandledErrors.records().length, 5);
+    unhandledErrors.clear();
+    assert.deepEqual(unhandledErrors.records(), []);
+    assert.equal(unhandledErrors.last(), null);
+  });
+
+  it('trims the oldest records at once when the limit is lowered', () => {
+    unhandledErrors.configure({ keep: 'all' });
+    quietly(() => {
+      for (const step of ['one', 'two', 'three']) {
+        unhandledErrors.report(new DslError('aborted', step), 'A', step);
+      }
+    });
+
+    unhandledErrors.configure({ keep: 1 });
+
+    assert.deepEqual(
+      unhandledErrors.records().map((record) => record.step),
+      ['three'],
+    );
+  });
+
+  it('hands out the kept records as an immutable copy', () => {
+    quietly(() => unhandledErrors.report(new DslError('aborted', 'x'), 'A', 'one'));
+
+    const kept = unhandledErrors.records();
+    assert.ok(Object.isFrozen(kept));
+    unhandledErrors.clear();
+    assert.equal(kept.length, 1);
+  });
+
+  it('with print off writes nothing for a report but still records and notifies', () => {
+    unhandledErrors.configure({ print: false });
+    const seen: string[] = [];
+    subscribe((record) => seen.push(record.step));
+
+    const { lines } = withCapturedLog(() =>
+      unhandledErrors.report(new DslError('aborted', 'x'), 'A', 'one'),
+    );
+
+    assert.deepEqual(lines, []);
+    assert.equal(unhandledErrors.last()?.step, 'one');
+    assert.deepEqual(seen, ['one']);
+  });
+
+  it('with print off still prints a failing listener', () => {
+    unhandledErrors.configure({ print: false });
+    subscribe(() => {
+      throw new Error('listener broke');
+    });
+
+    const { lines } = withCapturedLog(() =>
+      unhandledErrors.report(new DslError('aborted', 'x'), 'A', 'one'),
+    );
+
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /^\[primegraph\] unhandled error listener failed: .*listener broke/u);
+  });
+
+  it('changes one setting without touching the other', () => {
+    unhandledErrors.configure({ keep: 3 });
+    unhandledErrors.configure({ print: false });
+    unhandledErrors.configure({ keep: 2 });
+
+    const { lines } = withCapturedLog(() => {
+      for (const step of ['one', 'two', 'three']) {
+        unhandledErrors.report(new DslError('aborted', step), 'A', step);
+      }
+    });
+
+    assert.deepEqual(lines, []);
+    assert.equal(unhandledErrors.records().length, 2);
+  });
+
+  it('rejects a limit that is not a positive whole number', () => {
+    for (const keep of [0, -1, 1.5, Number.NaN]) {
+      assert.throws(() => unhandledErrors.configure({ keep }), RangeError);
+    }
+    quietly(() => {
+      unhandledErrors.report(new DslError('aborted', 'a'), 'A', 'one');
+      unhandledErrors.report(new DslError('aborted', 'b'), 'A', 'two');
+    });
+    assert.equal(unhandledErrors.records().length, 1);
+  });
+
+  it('shares the strategy across separately loaded copies of the core', () => {
+    const copy = freshCopy();
+
+    copy.unhandledErrors.configure({ keep: 2, print: false });
+    const { lines } = withCapturedLog(() => {
+      for (const step of ['one', 'two', 'three']) {
+        unhandledErrors.report(new DslError('aborted', step), 'A', step);
+      }
+    });
+
+    assert.deepEqual(lines, []);
+    assert.deepEqual(
+      copy.unhandledErrors.records().map((record) => record.step),
+      ['two', 'three'],
+    );
   });
 });

@@ -3,10 +3,10 @@
  *
  * It lives in the core so a graph has one channel however many packages it
  * spans, and its state lives on the realm's global so a second copy of the core
- * cannot split it either. It only stores the last record, prints it and
- * notifies the listeners; what happens next is the graph's business. Nothing
- * happens at load time: the state is created on first use, and the channel
- * receives only what PrimeGraph code reports to it.
+ * cannot split it either. It only keeps records, prints them and notifies the
+ * listeners (by default it keeps one and prints); what happens next is the
+ * graph's business. Nothing happens at load time: the state is created on first
+ * use, and the channel receives only what PrimeGraph code reports to it.
  */
 
 import { defaultErrorMessage, dslErrorView, transportErrorCode } from './dsl-error.js';
@@ -23,6 +23,16 @@ export interface UnhandledError {
 
 export type UnhandledErrorListener = (record: UnhandledError) => void;
 
+/**
+ * How the channel treats a report: `keep` is how many records it holds (a
+ * positive whole number, or `'all'`), `print` whether it writes the line. A
+ * setting left out stays as it is.
+ */
+export interface UnhandledErrorSettings {
+  readonly keep?: number | 'all';
+  readonly print?: boolean;
+}
+
 const PREFIX = '[primegraph]';
 
 /**
@@ -31,7 +41,10 @@ const PREFIX = '[primegraph]';
  * the same channel.
  */
 interface ChannelState {
-  last: UnhandledError | null;
+  // Oldest first.
+  records: UnhandledError[];
+  keep: number | 'all';
+  print: boolean;
   // Keyed by a fresh token per subscription, so the same listener subscribed
   // twice is two subscriptions and each handle removes only its own.
   readonly listeners: Map<number, UnhandledErrorListener>;
@@ -48,7 +61,13 @@ function state(): ChannelState {
   if (existing !== undefined) {
     return existing;
   }
-  const created: ChannelState = { last: null, listeners: new Map(), nextToken: 0 };
+  const created: ChannelState = {
+    records: [],
+    keep: 1,
+    print: true,
+    listeners: new Map(),
+    nextToken: 0,
+  };
   holder[STATE_KEY] = created;
   return created;
 }
@@ -85,17 +104,47 @@ function notify(record: UnhandledError): void {
   }
 }
 
+function trim(shared: ChannelState): void {
+  if (shared.keep !== 'all' && shared.records.length > shared.keep) {
+    shared.records = shared.records.slice(shared.records.length - shared.keep);
+  }
+}
+
 function report(error: unknown, place: string, step: string): void {
   const record: UnhandledError = { error: arrivedView(error), place, step, time: new Date() };
-  state().last = record;
-  console.error(
-    `${PREFIX} unhandled ${record.error.code} at ${place} (${step}): ${payloadJson(record.error.payload)}`,
-  );
+  const shared = state();
+  shared.records.push(record);
+  trim(shared);
+  if (shared.print) {
+    console.error(
+      `${PREFIX} unhandled ${record.error.code} at ${place} (${step}): ${payloadJson(record.error.payload)}`,
+    );
+  }
   notify(record);
 }
 
 function last(): UnhandledError | null {
-  return state().last;
+  const kept = state().records;
+  return kept.length === 0 ? null : kept[kept.length - 1];
+}
+
+function records(): readonly UnhandledError[] {
+  return Object.freeze([...state().records]);
+}
+
+function configure(settings: UnhandledErrorSettings): void {
+  const { keep, print } = settings;
+  if (keep !== undefined && keep !== 'all' && !(Number.isInteger(keep) && keep > 0)) {
+    throw new RangeError(`keep must be a positive whole number or 'all', got ${String(keep)}`);
+  }
+  const shared = state();
+  if (keep !== undefined) {
+    shared.keep = keep;
+    trim(shared);
+  }
+  if (print !== undefined) {
+    shared.print = print;
+  }
 }
 
 function subscribe(listener: UnhandledErrorListener): () => void {
@@ -109,12 +158,14 @@ function subscribe(listener: UnhandledErrorListener): () => void {
 }
 
 function clear(): void {
-  state().last = null;
+  state().records = [];
 }
 
 export const unhandledErrors: {
   readonly report: (error: unknown, place: string, step: string) => void;
   readonly last: () => UnhandledError | null;
+  readonly records: () => readonly UnhandledError[];
+  readonly configure: (settings: UnhandledErrorSettings) => void;
   readonly subscribe: (listener: UnhandledErrorListener) => () => void;
   readonly clear: () => void;
-} = Object.freeze({ report, last, subscribe, clear });
+} = Object.freeze({ report, last, records, configure, subscribe, clear });
