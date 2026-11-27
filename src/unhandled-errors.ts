@@ -1,12 +1,12 @@
 /**
  * The one point every generated package hands an error nobody received.
  *
- * It lives in the core because the core is the one module a graph loads once:
- * a channel declared per package would split a graph's unhandled errors across
- * as many channels as it has packages. It only stores the last record, prints
- * it and notifies the listeners; what happens next is the graph's business.
- * Nothing is installed at load time — the channel receives only what PrimeGraph
- * code reports to it.
+ * It lives in the core so a graph has one channel however many packages it
+ * spans, and its state lives on the realm's global so a second copy of the core
+ * cannot split it either. It only stores the last record, prints it and
+ * notifies the listeners; what happens next is the graph's business. Nothing
+ * happens at load time: the state is created on first use, and the channel
+ * receives only what PrimeGraph code reports to it.
  */
 
 import { defaultErrorMessage, dslErrorView, transportErrorCode } from './dsl-error.js';
@@ -25,10 +25,33 @@ export type UnhandledErrorListener = (record: UnhandledError) => void;
 
 const PREFIX = '[primegraph]';
 
-let lastRecord: UnhandledError | null = null;
-// A Map keyed by a fresh token per subscription, so the same listener
-// subscribed twice is two subscriptions and each handle removes only its own.
-const listeners = new Map<symbol, UnhandledErrorListener>();
+/**
+ * The state of the channel, held on `globalThis` so every copy of the core a
+ * realm loads (an npm nesting, a version skew, a bundler duplicate) reports to
+ * the same channel.
+ */
+interface ChannelState {
+  last: UnhandledError | null;
+  // Keyed by a fresh token per subscription, so the same listener subscribed
+  // twice is two subscriptions and each handle removes only its own.
+  readonly listeners: Map<number, UnhandledErrorListener>;
+  nextToken: number;
+}
+
+// Every copy of the core in a realm shares this object, so its shape and the
+// record's are a compatibility contract that changes only with the key's version.
+const STATE_KEY = Symbol.for('primegraph.unhandledErrors.v1');
+
+function state(): ChannelState {
+  const holder = globalThis as unknown as Record<symbol, ChannelState | undefined>;
+  const existing = holder[STATE_KEY];
+  if (existing !== undefined) {
+    return existing;
+  }
+  const created: ChannelState = { last: null, listeners: new Map(), nextToken: 0 };
+  holder[STATE_KEY] = created;
+  return created;
+}
 
 // A DSL raise keeps its own code and payload; anything else contributes the
 // standard error object of the code it maps to, the same object it would
@@ -53,7 +76,7 @@ function payloadJson(payload: unknown): string {
 // A listener failure is printed rather than reported, so a listener that keeps
 // failing cannot feed the channel its own failures.
 function notify(record: UnhandledError): void {
-  for (const listener of [...listeners.values()]) {
+  for (const listener of [...state().listeners.values()]) {
     try {
       listener(record);
     } catch (failure) {
@@ -64,7 +87,7 @@ function notify(record: UnhandledError): void {
 
 function report(error: unknown, place: string, step: string): void {
   const record: UnhandledError = { error: arrivedView(error), place, step, time: new Date() };
-  lastRecord = record;
+  state().last = record;
   console.error(
     `${PREFIX} unhandled ${record.error.code} at ${place} (${step}): ${payloadJson(record.error.payload)}`,
   );
@@ -72,19 +95,21 @@ function report(error: unknown, place: string, step: string): void {
 }
 
 function last(): UnhandledError | null {
-  return lastRecord;
+  return state().last;
 }
 
 function subscribe(listener: UnhandledErrorListener): () => void {
-  const token = Symbol('unhandled-error-listener');
-  listeners.set(token, listener);
+  const shared = state();
+  const token = shared.nextToken;
+  shared.nextToken += 1;
+  shared.listeners.set(token, listener);
   return () => {
-    listeners.delete(token);
+    shared.listeners.delete(token);
   };
 }
 
 function clear(): void {
-  lastRecord = null;
+  state().last = null;
 }
 
 export const unhandledErrors: {

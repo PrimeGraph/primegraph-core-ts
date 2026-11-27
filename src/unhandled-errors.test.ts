@@ -5,6 +5,24 @@ import { DslError } from './dsl-error.js';
 import { unhandledErrors } from './unhandled-errors.js';
 import type { UnhandledError } from './unhandled-errors.js';
 
+type ChannelModule = typeof import('./unhandled-errors.js');
+
+const STATE_KEY = Symbol.for('primegraph.unhandledErrors.v1');
+
+/** A second, separately evaluated copy of the module, as a nested npm copy of the core would be. */
+function freshCopy(): ChannelModule {
+  const resolved = require.resolve('./unhandled-errors.js');
+  const cached = require.cache[resolved];
+  delete require.cache[resolved];
+  try {
+    return require(resolved) as ChannelModule;
+  } finally {
+    if (cached !== undefined) {
+      require.cache[resolved] = cached;
+    }
+  }
+}
+
 /** Runs `fn` with `console.error` captured, and returns every line it printed. */
 function withCapturedLog<T>(fn: () => T): { result: T; lines: string[] } {
   const original = console.error;
@@ -194,5 +212,38 @@ describe('unhandledErrors', () => {
     });
 
     assert.deepEqual(order, ['self', 'other', 'other']);
+  });
+
+  it('creates its shared state on first use, not when the module loads', () => {
+    const holder = globalThis as unknown as Record<symbol, unknown>;
+    const saved = holder[STATE_KEY];
+    delete holder[STATE_KEY];
+    try {
+      const copy = freshCopy();
+      assert.equal(STATE_KEY in holder, false);
+
+      copy.unhandledErrors.last();
+
+      assert.equal(STATE_KEY in holder, true);
+    } finally {
+      holder[STATE_KEY] = saved;
+    }
+  });
+
+  it('is one channel across separately loaded copies of the core', () => {
+    const copy = freshCopy();
+    assert.notEqual(copy.unhandledErrors, unhandledErrors);
+    const seen: string[] = [];
+    subscribe((record) => seen.push(`original:${record.place}`));
+    unsubscribers.push(copy.unhandledErrors.subscribe((record) => seen.push(`copy:${record.place}`)));
+
+    quietly(() => copy.unhandledErrors.report(new DslError('aborted', 'x'), 'Copy', 'one'));
+
+    assert.equal(unhandledErrors.last()?.place, 'Copy');
+    assert.deepEqual(seen, ['original:Copy', 'copy:Copy']);
+
+    unhandledErrors.clear();
+
+    assert.equal(copy.unhandledErrors.last(), null);
   });
 });

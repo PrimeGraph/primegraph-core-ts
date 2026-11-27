@@ -30,7 +30,7 @@ There are five of these, one per target language:
 | `transportErrorCode`  | Names a raw SDK failure in the DSL code space, `null` when nothing names it. |
 | `defaultErrorMessage` | The declared text of an error code.                                          |
 | `issueExpectation`    | Turns a schema-validation issue into the constraint the declaration stated.  |
-| `unhandledErrors`     | The one channel for an error nobody received: `report(error, place, step)` keeps it as the last record, prints one line to the standard error output and notifies the listeners; `last()`, `subscribe(listener)` (returns the unsubscribe), `clear()`. |
+| `unhandledErrors`     | The one channel for an error nobody received: `report(error, place, step)` keeps it as the last record, prints one line to the standard error output and notifies the listeners; `last()`, `subscribe(listener)` (returns the unsubscribe), `clear()`. Its state sits on `globalThis` under `Symbol.for('primegraph.unhandledErrors.v1')`, created on first use, so every copy of the core in one realm shares the one channel. |
 | `UnhandledError`, `UnhandledErrorListener` | The record the channel keeps — the `{ code, payload }` view plus `place`, `step` and the `time` as a `Date` — and the listener that receives it. |
 | `wireShape`           | Puts a platform-enriched value back on its JSON wire shape, so a read boundary checks against the model's own schema. |
 | `HttpAuth`, `HttpRequest<TBody>`, `HttpTextResponse` | The shape of one outbound HTTP call and of what it returned. |
