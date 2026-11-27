@@ -183,7 +183,7 @@ function coercedPayload<T>(code: string, defaultPayload: T): T {
  * payload instead of degrading to INTERNAL_ERROR with nothing raised and nothing
  * logged.
  */
-function dslErrorView(e: unknown): DslErrorView<unknown> | null {
+export function dslErrorView(e: unknown): DslErrorView<unknown> | null {
   if (e instanceof DslError) {
     return { code: e.code, payload: e.payload };
   }

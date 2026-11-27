@@ -15,7 +15,13 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { describe, it } from 'node:test';
 
-import { coerceError, defaultErrorMessage, DslError, transportErrorCode } from '@primegraph/core';
+import {
+  coerceError,
+  defaultErrorMessage,
+  DslError,
+  transportErrorCode,
+  unhandledErrors,
+} from '@primegraph/core';
 import * as namespace from '@primegraph/core';
 
 const require = createRequire(import.meta.url);
@@ -61,5 +67,20 @@ describe('ESM consumer of the CommonJS build', () => {
     const foreign = { name: 'DslError', code: 'already-exists', payload: 'taken' };
 
     assert.deepEqual(coerceError(foreign, ''), { code: 'already-exists', payload: 'taken' });
+  });
+
+  it('shares the one unhandled-error channel with the CommonJS consumer', () => {
+    const original = console.error;
+    console.error = () => {};
+    try {
+      unhandledErrors.report(new DslError('aborted', null), 'Esm', 'side');
+    } finally {
+      console.error = original;
+    }
+
+    assert.equal(unhandledErrors, cjs.unhandledErrors);
+    assert.equal(cjs.unhandledErrors.last()?.place, 'Esm');
+    cjs.unhandledErrors.clear();
+    assert.equal(unhandledErrors.last(), null);
   });
 });

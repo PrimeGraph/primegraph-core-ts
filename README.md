@@ -30,6 +30,8 @@ There are five of these, one per target language:
 | `transportErrorCode`  | Names a raw SDK failure in the DSL code space, `null` when nothing names it. |
 | `defaultErrorMessage` | The declared text of an error code.                                          |
 | `issueExpectation`    | Turns a schema-validation issue into the constraint the declaration stated.  |
+| `unhandledErrors`     | The one channel for an error nobody received: `report(error, place, step)` keeps it as the last record, prints one line to the standard error output and notifies the listeners; `last()`, `subscribe(listener)` (returns the unsubscribe), `clear()`. |
+| `UnhandledError`, `UnhandledErrorListener` | The record the channel keeps — the `{ code, payload }` view plus `place`, `step` and the `time` as a `Date` — and the listener that receives it. |
 | `wireShape`           | Puts a platform-enriched value back on its JSON wire shape, so a read boundary checks against the model's own schema. |
 | `HttpAuth`, `HttpRequest<TBody>`, `HttpTextResponse` | The shape of one outbound HTTP call and of what it returned. |
 | `AdminOptions`        | How a generated package is told which Firebase project to talk to.           |
@@ -75,6 +77,7 @@ src/index.ts              public surface
 src/dsl-error.ts          DslError, DslErrorView, coerceError, transportErrorCode, defaultErrorMessage
 src/issue-expectation.ts  issueExpectation
 src/wire-shape.ts         wireShape
+src/unhandled-errors.ts   unhandledErrors, UnhandledError, UnhandledErrorListener
 src/http.ts               HttpAuth, HttpRequest, HttpTextResponse
 src/admin-options.ts      AdminOptions
 src/*.test.ts             tests, co-located with the code they cover

@@ -18,6 +18,7 @@ describe('public surface', () => {
       'defaultErrorMessage',
       'issueExpectation',
       'transportErrorCode',
+      'unhandledErrors',
       'wireShape',
     ]);
   });
