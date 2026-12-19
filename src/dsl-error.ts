@@ -94,6 +94,7 @@ const TRANSPORT_ERROR_ALIASES: Readonly<Record<string, string>> = {
   'uid-already-exists': 'already-exists',
   'phone-number-already-exists': 'already-exists',
   'insufficient-permission': 'permission-denied',
+  'too-many-requests': 'resource-exhausted',
   conflict: 'aborted',
 };
 

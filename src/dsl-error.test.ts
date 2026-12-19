@@ -168,6 +168,14 @@ describe('coerceError', () => {
     assert.deepEqual(result, { code: 'not-found', payload: 'default' });
   });
 
+  it('names a rate-limited auth call as resource-exhausted', () => {
+    const sdkError = Object.assign(new Error('rate limited'), { code: 'auth/too-many-requests' });
+
+    const { result } = withCapturedLog(() => coerceError(sdkError, 'default'));
+
+    assert.deepEqual(result, { code: 'resource-exhausted', payload: 'default' });
+  });
+
   it('names the bare 409 CONFLICT firebase-admin raises', () => {
     const sdkError = Object.assign(new Error('conflict'), { code: 'CONFLICT' });
 
@@ -236,6 +244,7 @@ describe('transportErrorCode', () => {
       'auth/uid-already-exists': 'already-exists',
       'auth/phone-number-already-exists': 'already-exists',
       'auth/insufficient-permission': 'permission-denied',
+      'auth/too-many-requests': 'resource-exhausted',
       CONFLICT: 'aborted',
       conflict: 'aborted',
     };
